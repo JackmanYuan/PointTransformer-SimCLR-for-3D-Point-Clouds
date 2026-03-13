@@ -235,6 +235,121 @@ class SimCLRPointCloudDatasetV2(Dataset):
         feats = np.concatenate([pc, c], axis=1)
         return torch.from_numpy(feats).float()
 
+class DescriptorPointCloudDataset(Dataset):
+
+    def __init__(self, ply_folder, num_points=2048, normalize=True):
+        self.ply_folder = ply_folder
+        self.num_points = num_points
+        self.normalize = normalize
+
+        self.files = sorted([
+            os.path.join(ply_folder, f)
+            for f in os.listdir(ply_folder)
+            if f.endswith(".ply")
+        ])
+
+    def __len__(self):
+        return len(self.files)
+
+    def __getitem__(self, idx):
+
+        pcd = o3d.io.read_point_cloud(self.files[idx])
+
+        points = np.asarray(pcd.points, dtype=np.float32)
+
+        if pcd.has_colors():
+            colors = np.asarray(pcd.colors, dtype=np.float32)
+        else:
+            colors = np.zeros_like(points)
+
+        # ------------------------------------------------
+        # sample ONCE so correspondences are preserved
+        # ------------------------------------------------
+
+        if len(points) >= self.num_points:
+            ids = np.random.choice(len(points), self.num_points, replace=False)
+        else:
+            ids = np.random.choice(len(points), self.num_points, replace=True)
+
+        xyz = points[ids]
+        rgb = colors[ids]
+
+        # ------------------------------------------------
+        # create two augmented views
+        # ------------------------------------------------
+
+        xyz1 = self._augment_view(xyz)
+        xyz2 = self._augment_view(xyz)
+
+        if self.normalize:
+            xyz1 = self._normalize(xyz1)
+            xyz2 = self._normalize(xyz2)
+
+        view1 = np.concatenate([xyz1, rgb], axis=1)
+        view2 = np.concatenate([xyz2, rgb], axis=1)
+
+        return torch.from_numpy(view1).float(), torch.from_numpy(view2).float(), self.files[idx]
+
+    # ------------------------------------------------
+    # augmentation (rigid + noise)
+    # ------------------------------------------------
+
+    def _augment_view(self, xyz):
+
+        pc = xyz.copy()
+
+        # random rotation
+        angles = np.random.uniform(0, 2*np.pi, 3)
+
+        Rx = np.array([
+            [1, 0, 0],
+            [0, np.cos(angles[0]), -np.sin(angles[0])],
+            [0, np.sin(angles[0]),  np.cos(angles[0])]
+        ])
+
+        Ry = np.array([
+            [np.cos(angles[1]), 0, np.sin(angles[1])],
+            [0, 1, 0],
+            [-np.sin(angles[1]), 0, np.cos(angles[1])]
+        ])
+
+        Rz = np.array([
+            [np.cos(angles[2]), -np.sin(angles[2]), 0],
+            [np.sin(angles[2]),  np.cos(angles[2]), 0],
+            [0, 0, 1]
+        ])
+
+        R = Rx @ Ry @ Rz
+
+        pc = pc @ R.T
+
+        # small translation
+        t = np.random.uniform(-0.02, 0.02, 3)
+        pc += t
+
+        # jitter
+        pc += np.random.normal(0, 0.005, size=pc.shape)
+
+        # small scaling
+        scale = np.random.uniform(0.9, 1.1)
+        pc *= scale
+
+        return pc
+
+    # ------------------------------------------------
+    # normalization
+    # ------------------------------------------------
+
+    def _normalize(self, xyz):
+
+        centroid = np.mean(xyz, axis=0)
+        xyz = xyz - centroid
+
+        scale = np.max(np.linalg.norm(xyz, axis=1))
+        xyz = xyz / scale
+
+        return xyz
+
 
 class SimCLREvalDataset(Dataset):
     def __init__(self, ply_folder, num_points=2048, normalize=True, max_files=300):

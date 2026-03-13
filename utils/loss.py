@@ -123,6 +123,38 @@ def point_contrast_loss(anchor_feats, anchor_coords, positive_feats, positive_co
     loss = F.cross_entropy(sim_matrix_flat, targets_flat)
     return loss
 
+def descriptor_contrastive_loss(feat1, feat2, temperature=0.07):
+    """
+    Contrastive loss for point descriptors.
+
+    Args:
+        feat1: [B, N, D]
+        feat2: [B, N, D]
+
+    Returns:
+        scalar loss
+    """
+
+    B, N, D = feat1.shape
+
+    feat1 = F.normalize(feat1, dim=2)
+    feat2 = F.normalize(feat2, dim=2)
+
+    loss = 0
+
+    for b in range(B):
+
+        f1 = feat1[b]   # [N, D]
+        f2 = feat2[b]   # [N, D]
+
+        sim = torch.matmul(f1, f2.T) / temperature   # [N, N]
+
+        targets = torch.arange(N, device=f1.device)
+
+        loss += F.cross_entropy(sim, targets)
+
+    return loss / B
+
 def matching_loss(soft_corr, xyz1, xyz2, R1, R2, topk_idx, idx1=None):
     # Apply R2 to xyz2: [B, N, 3]
     xyz2_rot = torch.bmm(xyz2, R2.transpose(1, 2))  # [B, N, 3]
