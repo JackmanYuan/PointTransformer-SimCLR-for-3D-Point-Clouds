@@ -2,3 +2,7 @@ data/
 model_archive/
 *.pth
 *.pyc
+SUNRGBD.zip
+utils/__pycache__
+model/__pycache__
+.vscode
